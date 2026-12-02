@@ -1,5 +1,6 @@
 import { fieldsFor, getStep, INTERRUPT_DEFS, resolvePrompt, STEPS } from "./content";
-import type { AppState, InterruptState, Step } from "./types";
+import type { Catalog } from "./i18n/catalog";
+import type { AppState, InterruptDef, InterruptState, Step } from "./types";
 import { SOURCE_TITLE, SOURCE_URL, STORAGE_KEY } from "./types";
 
 export function todayString(date = new Date()): string {
@@ -9,22 +10,24 @@ export function todayString(date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-export function formatKoreanDate(iso: string): string {
+export function formatProtocolDate(iso: string, dateLocale: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!match) return iso;
-  return `${match[1]}년 ${Number(match[2])}월 ${Number(match[3])}일`;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return new Intl.DateTimeFormat(dateLocale, { year: "numeric", month: "long", day: "numeric" }).format(date);
 }
 
-export function formatSavedAt(iso: string | null): string {
-  if (!iso) return "아직 저장 전";
+export function formatSavedAt(iso: string | null, dateLocale: string, saved: string, pending: string): string {
+  if (!iso) return pending;
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "저장됨";
-  return `저장됨 · ${date.toLocaleString("ko-KR", {
+  if (Number.isNaN(date.getTime())) return saved;
+  const when = date.toLocaleString(dateLocale, {
     month: "long",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
-  })}`;
+  });
+  return `${saved} · ${when}`;
 }
 
 export function fireKey(protocolDate: string, id: string): string {
@@ -333,17 +336,17 @@ export function buildIcs(input: { date: string; now: Date; events: IcsEvent[] })
   return `${lines.join("\r\n")}\r\n`;
 }
 
-export function icsEvents(state: AppState): IcsEvent[] {
+export function icsEvents(state: AppState, catalog: Catalog, interrupts: InterruptDef[]): IcsEvent[] {
   return state.interrupts
     .filter((item) => item.time)
     .map((item) => {
-      const def = INTERRUPT_DEFS.find((entry) => entry.id === item.id);
-      const prompt = def ? resolvePrompt(def.template, state.answers) : item.id;
+      const def = interrupts.find((entry) => entry.id === item.id);
+      const prompt = def ? resolvePrompt(def.template, state.answers, catalog) : item.id;
       return {
         id: item.id,
         time: item.time,
-        summary: `하루 프로토콜 ${item.time}`,
-        description: `${prompt}\n\n답을 이 안내나 종이에 직접 적으세요. 생각하는 일은 맡기지 않습니다.`,
+        summary: catalog.icsSummary.replace("{time}", item.time),
+        description: `${prompt}\n\n${catalog.icsTail}`,
       };
     });
 }
@@ -369,13 +372,13 @@ function pick(answers: Record<string, string>, primary: string, fallback?: strin
   return answers[fallback] ?? "";
 }
 
-export function planModel(state: AppState): PlanModel {
+export function planModel(state: AppState, dateLocale: string): PlanModel {
   const answers = state.answers;
   const levers = ["syn_d1", "syn_d2", "syn_d3"]
     .map((key, index) => pick(answers, key, `q22_${index + 1}`).trim())
     .filter(Boolean);
   return {
-    dateLabel: formatKoreanDate(state.protocolDate),
+    dateLabel: formatProtocolDate(state.protocolDate, dateLocale),
     enemy: (answers.q17 ?? "").trim(),
     anti: pick(answers, "syn_anti", "q18").trim(),
     vision: pick(answers, "syn_vision", "q19").trim(),
@@ -389,35 +392,36 @@ export function planModel(state: AppState): PlanModel {
   };
 }
 
-export function planMarkdown(state: AppState): string {
-  const plan = planModel(state);
-  const lines = ["# 삶을 게임으로", "", plan.dateLabel, ""];
-  if (plan.enemy) lines.push(`이 판의 적: ${plan.enemy}`, "");
+export function planMarkdown(state: AppState, catalog: Catalog): string {
+  const plan = planModel(state, catalog.ui.dateLocale);
+  const empty = catalog.ui.empty;
+  const lines = [`# ${catalog.md.game}`, "", plan.dateLabel, ""];
+  if (plan.enemy) lines.push(`${catalog.md.enemy}: ${plan.enemy}`, "");
   lines.push(
-    "## 판돈 · 안티비전",
-    plan.anti || "아직 비어 있습니다.",
+    `## ${catalog.md.stakes}`,
+    plan.anti || empty,
     "",
-    "## 승리 조건 · 비전",
-    plan.vision || "아직 비어 있습니다.",
+    `## ${catalog.md.win}`,
+    plan.vision || empty,
     "",
-    "## 미션 · 1년 목표",
-    plan.year || "아직 비어 있습니다.",
+    `## ${catalog.md.mission}`,
+    plan.year || empty,
   );
-  if (plan.closer) lines.push("", `원하는 삶에 더 가까운가: ${plan.closer}`);
+  if (plan.closer) lines.push("", `${catalog.md.closer}: ${plan.closer}`);
   lines.push(
     "",
-    "## 보스전 · 1개월 프로젝트",
-    `- 배움: ${plan.learn || "아직 비어 있습니다."}`,
-    `- 기술: ${plan.skill || "아직 비어 있습니다."}`,
-    `- 만들 것: ${plan.build || "아직 비어 있습니다."}`,
+    `## ${catalog.md.boss}`,
+    `- ${catalog.md.learn}: ${plan.learn || empty}`,
+    `- ${catalog.md.skill}: ${plan.skill || empty}`,
+    `- ${catalog.md.build}: ${plan.build || empty}`,
     "",
-    "## 퀘스트 · 일일 레버",
-    plan.levers.length ? plan.levers.map((item, index) => `${index + 1}. ${item}`).join("\n") : "아직 비어 있습니다.",
+    `## ${catalog.md.quests}`,
+    plan.levers.length ? plan.levers.map((item, index) => `${index + 1}. ${item}`).join("\n") : empty,
     "",
-    "## 규칙 · 제약",
-    plan.rules || "아직 비어 있습니다.",
+    `## ${catalog.md.rules}`,
+    plan.rules || empty,
     "",
-    "비전은 향해 가며 고쳐도 됩니다. 이 한 장은 결승선이 아니라 오늘의 렌즈입니다.",
+    catalog.md.footnote,
     "",
     `Dan Koe, ${SOURCE_TITLE}`,
     SOURCE_URL,
@@ -426,35 +430,36 @@ export function planMarkdown(state: AppState): string {
   return lines.join("\n");
 }
 
-export function planPlainText(state: AppState): string {
-  return planMarkdown(state).replace(/^#+\s/gm, "").replace(/^\- /gm, "· ");
+export function planPlainText(state: AppState, catalog: Catalog): string {
+  return planMarkdown(state, catalog).replace(/^#+\s/gm, "").replace(/^\- /gm, "· ");
 }
 
-export function fullMarkdown(state: AppState): string {
-  const lines: string[] = [`# 하루 프로토콜 기록`, ``, formatKoreanDate(state.protocolDate), ``];
-  for (const step of STEPS) {
+export function fullMarkdown(state: AppState, catalog: Catalog, steps: Step[], interrupts: InterruptDef[]): string {
+  const lines: string[] = [`# ${catalog.md.record}`, "", formatProtocolDate(state.protocolDate, catalog.ui.dateLocale), ""];
+  for (const step of steps) {
     if (step.kind === "form") {
-      const fields = fieldsFor(step, state.answers);
+      const fields = fieldsFor(step, state.answers, catalog);
       const filled = fields.filter((field) => (state.answers[field.key] ?? "").trim());
       if (!filled.length) continue;
-      lines.push(`## ${step.toc}`, ``);
+      lines.push(`## ${step.toc}`, "");
       for (const field of filled) {
-        if (field.label) lines.push(`**${field.label}**`, ``);
-        lines.push(state.answers[field.key].trim(), ``);
+        if (field.label) lines.push(`**${field.label}**`, "");
+        lines.push(state.answers[field.key].trim(), "");
       }
     }
   }
   const notes = state.interrupts.filter((item) => item.answer.trim() || item.done);
   if (notes.length) {
-    lines.push(`## 낮의 질문`, ``);
+    lines.push(`## ${catalog.md.day}`, "");
     for (const item of sortedInterrupts(notes)) {
-      const def = INTERRUPT_DEFS.find((entry) => entry.id === item.id);
-      const prompt = def ? resolvePrompt(def.template, state.answers) : item.id;
-      lines.push(`### ${item.time || "틈"} · ${item.done ? "머물렀음" : "답만 있음"}`, ``, prompt, ``);
-      if (item.answer.trim()) lines.push(item.answer.trim(), ``);
+      const def = interrupts.find((entry) => entry.id === item.id);
+      const prompt = def ? resolvePrompt(def.template, state.answers, catalog) : item.id;
+      const mark = item.done ? catalog.md.stayed : catalog.md.answerOnly;
+      lines.push(`### ${item.time || catalog.md.gap} · ${mark}`, "", prompt, "");
+      if (item.answer.trim()) lines.push(item.answer.trim(), "");
     }
   }
-  lines.push(`Dan Koe, ${SOURCE_TITLE}`, SOURCE_URL, ``);
+  lines.push(`Dan Koe, ${SOURCE_TITLE}`, SOURCE_URL, "");
   return lines.join("\n");
 }
 
@@ -504,10 +509,10 @@ export function parseSnapshot(raw: string): AppState {
   try {
     data = JSON.parse(raw);
   } catch {
-    throw new Error("JSON 파일이 아닙니다.");
+    throw new Error("not-json");
   }
   if (!isRecord(data) || data.version !== 1 || !isRecord(data.answers)) {
-    throw new Error("이 앱의 백업 파일이 아닙니다.");
+    throw new Error("not-backup");
   }
   return normalize(data);
 }

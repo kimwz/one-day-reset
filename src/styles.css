@@ -42,6 +42,28 @@
 * { box-sizing: border-box; }
 
 html { scroll-padding-top: 9rem; }
+html[lang="ko"] body { word-break: keep-all; }
+html[lang="en"] {
+  --serif: "Source Serif 4", Georgia, "Iowan Old Style", serif;
+}
+html[lang="ja"] {
+  --serif: "Noto Serif JP", "Noto Serif KR", serif;
+  --sans: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif;
+}
+html[lang="zh-Hans"] {
+  --serif: "Noto Serif SC", "Songti SC", serif;
+  --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.lang select {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 999px;
+  min-height: 36px;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.82rem;
+}
 
 body {
   margin: 0;
@@ -50,7 +72,6 @@ body {
   font-family: var(--sans);
   font-size: 1rem;
   line-height: 1.65;
-  word-break: keep-all;
   overflow-wrap: break-word;
   background:
     radial-gradient(900px 480px at -10% -20%, #f7f1df 0%, transparent 60%),

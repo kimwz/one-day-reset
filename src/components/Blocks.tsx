@@ -1,16 +1,19 @@
+import { useI18n } from "../i18n/context";
 import type { Block } from "../types";
 import { SOURCE_TITLE, SOURCE_URL } from "../types";
 
 export function SourceLink({ children }: { children?: string }) {
+  const { catalog } = useI18n();
   return (
     <a href={SOURCE_URL} target="_blank" rel="noreferrer">
-      {children ?? `Dan Koe, 「${SOURCE_TITLE}」`}
-      <span className="sr-only"> (새 탭)</span>
+      {children ?? `Dan Koe, “${SOURCE_TITLE}”`}
+      <span className="sr-only"> ({catalog.ui.newTab})</span>
     </a>
   );
 }
 
 export function Blocks({ blocks }: { blocks: Block[] }) {
+  const { catalog } = useI18n();
   return (
     <div className="blocks">
       {blocks.map((block, index) => {
@@ -53,8 +56,9 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
         }
         return (
           <p key={index} className="source-line">
-            질문과 하루의 구조는 <SourceLink />
-            에서 왔습니다. 이 화면은 그 글을 옮겨 적지 않고, 프로토콜만 따라가게 합니다.
+            {catalog.ui.sourceBefore}
+            <SourceLink />
+            {catalog.ui.sourceAfter}
           </p>
         );
       })}

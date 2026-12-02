@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getStep, interruptDef, resolvePrompt, STEPS, stepIndex } from "./content";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getStep, materialize, resolvePrompt, stepIndex } from "./content";
+import { CATALOGS, I18nProvider } from "./i18n/context";
+import { LANG_KEY, readLocale, type Locale } from "./i18n/detect";
 import { Blocks } from "./components/Blocks";
 import { FormStep } from "./components/FormStep";
 import { InterruptDay, InterruptSetup } from "./components/InterruptViews";
@@ -23,12 +25,34 @@ import {
   progressValue,
   saveState,
 } from "./logic";
-import type { AppState, Phase } from "./types";
+import type { Catalog } from "./i18n/catalog";
+import type { AppState, Phase, Step } from "./types";
 import { PHASES, SOURCE_URL } from "./types";
 
 type Modal = null | "toc" | "data" | "reset" | "import";
 
 export function App() {
+  const [locale, setLocaleState] = useState<Locale>(() =>
+    readLocale(
+      typeof localStorage === "undefined" ? null : localStorage,
+      typeof navigator === "undefined" ? ["en"] : navigator.languages,
+    ),
+  );
+  const setLocale = useCallback((next: Locale) => {
+    setLocaleState(next);
+    try {
+      localStorage.setItem(LANG_KEY, next);
+    } catch {
+      /* private mode */
+    }
+  }, []);
+  const catalog = CATALOGS[locale];
+  const protocol = useMemo(() => materialize(catalog), [catalog]);
+  const steps = protocol.steps;
+  const catalogRef = useRef(catalog);
+  const protocolRef = useRef(protocol);
+  catalogRef.current = catalog;
+  protocolRef.current = protocol;
   const [state, setState] = useState<AppState>(() => loadState());
   const [modal, setModal] = useState<Modal>(null);
   const [bannerId, setBannerId] = useState<string | null>(null);
@@ -78,6 +102,12 @@ export function App() {
     document.getElementById("step-title")?.focus({ preventScroll: true });
   }, [state.stepId]);
 
+  useEffect(() => {
+    document.documentElement.lang = catalog.htmlLang;
+    const current = getStep(state.stepId, steps);
+    document.title = `${current.toc} · ${catalog.brand}`;
+  }, [catalog, state.stepId, steps]);
+
   const armed =
     state.notificationsOn ||
     state.stepId === "interrupt-setup" ||
@@ -101,14 +131,15 @@ export function App() {
         Notification.permission === "granted"
       ) {
         for (const id of due) {
-          const def = interruptDef(id);
+          const copy = catalogRef.current;
+          const def = protocolRef.current.interrupts.find((entry) => entry.id === id);
           const item = current.interrupts.find((entry) => entry.id === id);
           if (!def || !item) continue;
           try {
-            const note = new Notification(`하루 프로토콜 · ${item.time}`, {
-              body: resolvePrompt(def.template, current.answers),
+            const note = new Notification(`${copy.notice.notifyTitle} · ${item.time}`, {
+              body: resolvePrompt(def.template, current.answers, copy),
               tag: `haru-${current.protocolDate}-${id}`,
-              lang: "ko",
+              lang: copy.htmlLang,
             });
             note.onclick = () => {
               window.focus();
@@ -161,10 +192,10 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [modal]);
 
-  const step = getStep(state.stepId);
-  const index = stepIndex(state.stepId);
-  const previous = index > 0 ? STEPS[index - 1] : null;
-  const upcoming = index < STEPS.length - 1 ? STEPS[index + 1] : null;
+  const step = getStep(state.stepId, steps);
+  const index = stepIndex(state.stepId, steps);
+  const previous = index > 0 ? steps[index - 1] : null;
+  const upcoming = index < steps.length - 1 ? steps[index + 1] : null;
   const percent = Math.round(progressValue(state.stepId) * 100);
 
   function patch(partial: Partial<AppState>) {
@@ -189,46 +220,50 @@ export function App() {
 
   async function enableNotifications() {
     if (typeof Notification === "undefined") {
-      setNotice("이 브라우저는 알림을 지원하지 않습니다. 캘린더 파일을 사용하세요.");
+      setNotice(catalog.notice.noApi);
       return;
     }
     try {
       const result = await Notification.requestPermission();
       if (result === "granted") {
         patch({ notificationsOn: true });
-        setNotice("알림을 켰습니다. 이 탭이 열려 있는 동안 질문 시각에 도착합니다.");
+        setNotice(catalog.notice.enabled);
       } else {
-        setNotice("알림이 허용되지 않았습니다. 사이트 설정에서 알림을 허용하거나, 캘린더 파일을 내려받으세요.");
+        setNotice(catalog.notice.blocked);
       }
     } catch {
-      setNotice("알림 권한을 요청하지 못했습니다. 캘린더 파일을 사용하세요.");
+      setNotice(catalog.notice.requestFailed);
     }
   }
 
   function testNotification() {
     if (!state.notificationsOn || typeof Notification === "undefined" || Notification.permission !== "granted") {
-      setNotice("먼저 브라우저 알림을 켜세요. 시험 알림은 허용된 뒤에만 갑니다.");
+      setNotice(catalog.notice.testNeed);
       return;
     }
     try {
-      new Notification("하루 프로토콜", {
-        body: "알림이 이렇게 도착합니다. 질문은 직접 생각하세요.",
-        lang: "ko",
+      new Notification(catalog.notice.testTitle, {
+        body: catalog.notice.testBody,
+        lang: catalog.htmlLang,
       });
-      setNotice("시험 알림을 보냈습니다. 보이지 않으면 운영체제 알림 설정을 확인하세요.");
+      setNotice(catalog.notice.testSent);
     } catch {
-      setNotice("시험 알림을 보내지 못했습니다.");
+      setNotice(catalog.notice.testFailed);
     }
   }
 
   function downloadIcs() {
-    const ics = buildIcs({ date: state.protocolDate, now: new Date(), events: icsEvents(state) });
-    downloadText(`하루프로토콜-${state.protocolDate}.ics`, ics, "text/calendar;charset=utf-8");
-    setNotice("캘린더 파일을 내려받았습니다. 휴대폰 캘린더에서 열면 탭을 닫아도 질문이 도착합니다.");
+    const ics = buildIcs({
+      date: state.protocolDate,
+      now: new Date(),
+      events: icsEvents(state, catalog, protocol.interrupts),
+    });
+    downloadText(`${catalog.ui.fileIcs}-${state.protocolDate}.ics`, ics, "text/calendar;charset=utf-8");
+    setNotice(catalog.notice.icsSaved);
   }
 
   async function copyPlan() {
-    const text = planPlainText(state);
+    const text = planPlainText(state, catalog);
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -239,7 +274,7 @@ export function App() {
       document.execCommand("copy");
       area.remove();
     }
-    setToast("계획을 복사했습니다");
+    setToast(catalog.ui.toastCopied);
   }
 
   function onImportFile(file: File) {
@@ -249,7 +284,7 @@ export function App() {
       try {
         parseSnapshot(text);
       } catch (error) {
-        setImportError(error instanceof Error ? error.message : "불러오지 못했습니다.");
+        setImportError(explainError(error, catalog));
         setModal("data");
         return;
       }
@@ -270,20 +305,21 @@ export function App() {
       setState({ ...next, updatedAt: new Date().toISOString() });
       setPendingImport(null);
       setModal(null);
-      setToast("기록을 불러왔습니다");
+      setToast(catalog.ui.toastImported);
     } catch (error) {
-      setImportError(error instanceof Error ? error.message : "불러오지 못했습니다.");
+      setImportError(explainError(error, catalog));
       setModal("data");
     }
   }
 
-  const bannerDef = bannerId ? interruptDef(bannerId) : undefined;
+  const bannerDef = bannerId ? protocol.interrupts.find((item) => item.id === bannerId) : undefined;
   const bannerItem = bannerId ? state.interrupts.find((item) => item.id === bannerId) : undefined;
 
   return (
+    <I18nProvider locale={locale} setLocale={setLocale}>
     <div className="app">
       <a className="skip no-print" href="#step-title">
-        본문으로
+        {catalog.ui.skip}
       </a>
       <header className="top no-print">
         <div className="top-row">
@@ -292,33 +328,47 @@ export function App() {
               <circle cx="16" cy="16" r="11" />
               <path d="M16 8.5V16l5 3" />
             </svg>
-            <span>하루 프로토콜</span>
+            <span>{catalog.brand}</span>
           </button>
           <div className="top-actions">
+            <label className="lang">
+              <span className="sr-only">{catalog.ui.language}</span>
+              <select
+                data-action="language"
+                value={locale}
+                aria-label={catalog.ui.language}
+                onChange={(event) => setLocale(event.target.value as Locale)}
+              >
+                <option value="ko">한국어</option>
+                <option value="en">English</option>
+                <option value="ja">日本語</option>
+                <option value="zh">中文</option>
+              </select>
+            </label>
             <button type="button" data-action="toc" onClick={() => setModal("toc")}>
-              목차
+              {catalog.ui.toc}
             </button>
             <button type="button" data-action="data-menu" onClick={() => { setImportError(null); setModal("data"); }}>
-              기록
+              {catalog.ui.records}
             </button>
           </div>
         </div>
-        <nav className="phases" aria-label="하루의 단계">
+        <nav className="phases" aria-label={catalog.ui.phasesNav}>
           {PHASES.map((phase) => (
             <button
               key={phase.id}
               type="button"
               aria-current={phase.id === step.phase ? "step" : undefined}
-              onClick={() => go(firstInPhase(phase.id))}
+              onClick={() => go(firstInPhase(phase.id, steps))}
             >
-              {phase.label}
+              {catalog.phases[phase.id]}
             </button>
           ))}
         </nav>
         <div
           className="bar"
           role="progressbar"
-          aria-label="하루의 진행"
+          aria-label={catalog.ui.progress}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent}
@@ -330,8 +380,8 @@ export function App() {
 
       {bannerDef && bannerItem ? (
         <div className="banner no-print" role="status">
-          <p className="banner-time">{bannerItem.time || "틈"} · 지금 물을 질문</p>
-          <p>{resolvePrompt(bannerDef.template, state.answers)}</p>
+          <p className="banner-time">{bannerItem.time || catalog.ui.bannerGap} · {catalog.ui.bannerNow}</p>
+          <p>{resolvePrompt(bannerDef.template, state.answers, catalog)}</p>
           <div>
             <button
               type="button"
@@ -342,10 +392,10 @@ export function App() {
                 setBannerId(null);
               }}
             >
-              적으러 가기
+              {catalog.ui.bannerWrite}
             </button>
             <button type="button" className="button ghost" onClick={() => setBannerId(null)}>
-              닫기
+              {catalog.ui.bannerClose}
             </button>
           </div>
         </div>
@@ -354,9 +404,9 @@ export function App() {
       <main className="main">
         {step.id === "intro" && state.bookmarkId && state.bookmarkId !== "intro" ? (
           <div className="resume no-print">
-            <p>이 기기에 진행 중인 하루가 있습니다.</p>
+            <p>{catalog.ui.resume}</p>
             <button type="button" className="button primary" data-action="resume" onClick={() => go(state.bookmarkId!)}>
-              이어서 하기
+              {catalog.ui.resumeAction}
             </button>
           </div>
         ) : null}
@@ -386,7 +436,7 @@ export function App() {
               onResetTimes={() =>
                 patch({
                   interrupts: state.interrupts.map((item) => {
-                    const def = interruptDef(item.id);
+                    const def = protocol.interrupts.find((entry) => entry.id === item.id);
                     return def ? { ...item, time: def.defaultTime } : item;
                   }),
                 })
@@ -394,7 +444,7 @@ export function App() {
               onEnable={() => void enableNotifications()}
               onDisable={() => {
                 patch({ notificationsOn: false });
-                setNotice("브라우저 알림을 껐습니다. 목록과 캘린더는 그대로입니다.");
+                setNotice(catalog.notice.disabled);
               }}
               onTest={testNotification}
               onIcs={downloadIcs}
@@ -417,16 +467,17 @@ export function App() {
               onPrint={() => window.print()}
               onCopy={() => void copyPlan()}
               onMarkdown={() =>
-                downloadText(`하루프로토콜-계획-${state.protocolDate}.md`, planMarkdown(state), "text/markdown;charset=utf-8")
+                downloadText(`${catalog.ui.filePlan}-${state.protocolDate}.md`, planMarkdown(state, catalog), "text/markdown;charset=utf-8")
               }
             />
           ) : null}
         </div>
 
         <p className="colophon no-print">
-          질문과 구조는 <a href={SOURCE_URL} target="_blank" rel="noreferrer">Dan Koe, 「How to fix your entire life in 1 day」</a>
-          <span className="sr-only"> (새 탭)</span>
-          에서 왔습니다. 답은 이 기기에만 있습니다.
+          {catalog.ui.colophonBefore}
+          <a href={SOURCE_URL} target="_blank" rel="noreferrer">Dan Koe, “How to fix your entire life in 1 day”</a>
+          <span className="sr-only"> ({catalog.ui.newTab})</span>
+          {catalog.ui.colophonAfter}
         </p>
       </main>
 
@@ -434,19 +485,19 @@ export function App() {
         <div className="dock-inner">
           {previous ? (
             <button type="button" className="button ghost back" data-action="back" onClick={() => go(previous.id)}>
-              이전
+              {catalog.ui.back}
             </button>
           ) : (
             <span className="back" />
           )}
-          <p className="save">{formatSavedAt(state.updatedAt)}</p>
+          <p className="save">{formatSavedAt(state.updatedAt, catalog.ui.dateLocale, catalog.ui.saved, catalog.ui.pending)}</p>
           {upcoming ? (
             <button type="button" className="button primary next" data-action="next" onClick={() => go(upcoming.id)}>
-              {step.nextLabel ?? "다음"}
+              {step.nextLabel ?? catalog.ui.next}
             </button>
           ) : (
             <button type="button" className="button primary next" data-action="print" onClick={() => window.print()}>
-              인쇄 · PDF
+              {catalog.ui.print}
             </button>
           )}
         </div>
@@ -472,18 +523,18 @@ export function App() {
           >
             {modal === "toc" ? (
               <>
-                <h2 id="modal-title">목차</h2>
-                <p className="modal-lead">비운 질문으로 돌아와도 답은 그대로입니다.</p>
+                <h2 id="modal-title">{catalog.ui.toc}</h2>
+                <p className="modal-lead">{catalog.ui.tocLead}</p>
                 <div className="toc">
                   {PHASES.map((phase) => (
                     <section key={phase.id}>
-                      <h3>{phase.label}</h3>
+                      <h3>{catalog.phases[phase.id]}</h3>
                       <ul>
-                        {STEPS.filter((item) => item.phase === phase.id).map((item) => {
+                        {steps.filter((item) => item.phase === phase.id).map((item) => {
                           const mark = markFor(item.id, state);
                           return (
                             <li key={item.id}>
-                              <button type="button" onClick={() => go(item.id)} aria-current={item.id === step.id ? "true" : undefined}>
+                              <button type="button" data-step-link={item.id} onClick={() => go(item.id)} aria-current={item.id === step.id ? "true" : undefined}>
                                 <i data-mark={mark} />
                                 {item.toc}
                               </button>
@@ -499,10 +550,8 @@ export function App() {
 
             {modal === "data" ? (
               <>
-                <h2 id="modal-title">기록</h2>
-                <p className="modal-lead">
-                  답은 이 브라우저에만 있습니다. 기기를 바꾸거나 기록을 지우기 전에 JSON으로 남기세요.
-                </p>
+                <h2 id="modal-title">{catalog.ui.records}</h2>
+                <p className="modal-lead">{catalog.ui.recordsLead}</p>
                 {importError ? <p className="form-error">{importError}</p> : null}
                 <div className="stack">
                   <button
@@ -511,16 +560,16 @@ export function App() {
                     data-action="export-json"
                     onClick={() =>
                       downloadText(
-                        `하루프로토콜-${state.protocolDate}.json`,
+                        `${catalog.ui.fileJson}-${state.protocolDate}.json`,
                         JSON.stringify(state, null, 2),
                         "application/json",
                       )
                     }
                   >
-                    백업 받기 (JSON)
+                    {catalog.ui.exportJson}
                   </button>
                   <button type="button" className="button ghost" data-action="import-json" onClick={() => fileRef.current?.click()}>
-                    백업 불러오기
+                    {catalog.ui.importJson}
                   </button>
                   <button
                     type="button"
@@ -528,16 +577,16 @@ export function App() {
                     data-action="export-md"
                     onClick={() =>
                       downloadText(
-                        `하루프로토콜-전체-${state.protocolDate}.md`,
-                        fullMarkdown(state),
+                        `${catalog.ui.fileFull}-${state.protocolDate}.md`,
+                        fullMarkdown(state, catalog, steps, protocol.interrupts),
                         "text/markdown;charset=utf-8",
                       )
                     }
                   >
-                    전체 기록 받기 (Markdown)
+                    {catalog.ui.exportMd}
                   </button>
                   <button type="button" className="button danger" data-action="reset" onClick={() => setModal("reset")}>
-                    처음부터 다시
+                    {catalog.ui.reset}
                   </button>
                 </div>
                 <input
@@ -556,8 +605,8 @@ export function App() {
 
             {modal === "import" ? (
               <>
-                <h2 id="modal-title">현재 답을 덮어쓸까요?</h2>
-                <p className="modal-lead">이 기기에 적은 답이 백업 파일의 내용으로 바뀝니다.</p>
+                <h2 id="modal-title">{catalog.ui.importTitle}</h2>
+                <p className="modal-lead">{catalog.ui.importLead}</p>
                 <div className="stack">
                   <button
                     type="button"
@@ -565,10 +614,10 @@ export function App() {
                     data-action="confirm-import"
                     onClick={() => pendingImport && acceptImport(pendingImport)}
                   >
-                    불러오기
+                    {catalog.ui.importConfirm}
                   </button>
                   <button type="button" className="button ghost" onClick={() => { setPendingImport(null); setModal("data"); }}>
-                    취소
+                    {catalog.ui.cancel}
                   </button>
                 </div>
               </>
@@ -576,8 +625,8 @@ export function App() {
 
             {modal === "reset" ? (
               <>
-                <h2 id="modal-title">이 기기의 답을 지울까요?</h2>
-                <p className="modal-lead">이미 내려받은 파일은 지워지지 않습니다. 이 브라우저 안의 기록만 비웁니다.</p>
+                <h2 id="modal-title">{catalog.ui.resetTitle}</h2>
+                <p className="modal-lead">{catalog.ui.resetLead}</p>
                 <div className="stack">
                   <button
                     type="button"
@@ -590,13 +639,13 @@ export function App() {
                       saveState(fresh);
                       setBannerId(null);
                       setModal(null);
-                      setToast("기록을 비웠습니다");
+                      setToast(catalog.ui.toastReset);
                     }}
                   >
-                    모두 지우기
+                    {catalog.ui.resetConfirm}
                   </button>
                   <button type="button" className="button ghost" onClick={() => setModal("data")}>
-                    취소
+                    {catalog.ui.cancel}
                   </button>
                 </div>
               </>
@@ -605,11 +654,18 @@ export function App() {
         </div>
       ) : null}
     </div>
+    </I18nProvider>
   );
 }
 
-function firstInPhase(phase: Phase): string {
-  return STEPS.find((step) => step.phase === phase)?.id ?? "intro";
+function firstInPhase(phase: Phase, steps: Step[]): string {
+  return steps.find((step) => step.phase === phase)?.id ?? "intro";
+}
+
+function explainError(error: unknown, catalog: Catalog): string {
+  const code = error instanceof Error ? error.message : "";
+  if (code === "not-json") return catalog.ui.notJson;
+  return catalog.ui.notBackup;
 }
 
 function loadBlank(): AppState {

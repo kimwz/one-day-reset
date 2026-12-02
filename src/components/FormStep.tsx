@@ -1,14 +1,18 @@
 import { fieldsFor } from "../content";
-import { INTERRUPT_DEFS, resolvePrompt } from "../content";
+import { useI18n } from "../i18n/context";
 import type { AppState, FieldDef, RefGroup, Step } from "../types";
 
-function refRows(group: RefGroup, state: Pick<AppState, "answers" | "interrupts">): { label: string; value: string }[] {
+function refRows(
+  group: RefGroup,
+  state: Pick<AppState, "answers" | "interrupts">,
+  gap: string,
+): { label: string; value: string }[] {
   return group.items.flatMap((item) => {
     if (item.interruptId) {
       const found = state.interrupts.find((entry) => entry.id === item.interruptId);
       const value = found?.answer.trim() ?? "";
       if (!value) return [];
-      const time = found?.time || "틈";
+      const time = found?.time || gap;
       return [{ label: `${time} · ${item.label}`, value: found?.answer ?? "" }];
     }
     const value = item.key ? (state.answers[item.key] ?? "") : "";
@@ -24,8 +28,10 @@ export function Refs({
   groups: RefGroup[];
   state: Pick<AppState, "answers" | "interrupts">;
 }) {
+  const { catalog } = useI18n();
+  const earlier = catalog.ui.earlier;
   const visible = groups
-    .map((group) => ({ group, rows: refRows(group, state) }))
+    .map((group) => ({ group, rows: refRows(group, state, catalog.ui.bannerGap) }))
     .filter((entry) => entry.rows.length);
   if (!visible.length) return null;
   return (
@@ -33,7 +39,7 @@ export function Refs({
       {visible.map(({ group, rows }) => (
         <details key={group.title} className="ref" open={!group.collapsed}>
           <summary>
-            앞서 적은 답 · {group.title}
+            {earlier} · {group.title}
             <span>{rows.length}</span>
           </summary>
           <div className="ref-body">
@@ -54,12 +60,14 @@ function Field({
   field,
   value,
   source,
+  seedFallback,
   onChange,
   onSeed,
 }: {
   field: FieldDef;
   value: string;
   source: string;
+  seedFallback: string;
   onChange: (value: string) => void;
   onSeed: () => void;
 }) {
@@ -76,7 +84,7 @@ function Field({
       />
       {field.seedFrom && source.trim() ? (
         <button type="button" className="text-btn" onClick={onSeed}>
-          {field.seedLabel ?? "앞서 적은 문장 불러오기"}
+          {field.seedLabel ?? seedFallback}
         </button>
       ) : null}
     </label>
@@ -92,7 +100,8 @@ export function FormStep({
   state: AppState;
   onAnswer: (key: string, value: string) => void;
 }) {
-  const fields = fieldsFor(step, state.answers);
+  const { catalog } = useI18n();
+  const fields = fieldsFor(step, state.answers, catalog);
   return (
     <article className="step-body">
       <p className="kicker">{step.kicker}</p>
@@ -109,19 +118,14 @@ export function FormStep({
             field={field}
             value={state.answers[field.key] ?? ""}
             source={field.seedFrom ? (state.answers[field.seedFrom] ?? "") : ""}
+            seedFallback={catalog.ui.seedDefault}
             onChange={(value) => onAnswer(field.key, value)}
             onSeed={() => field.seedFrom && onAnswer(field.key, state.answers[field.seedFrom] ?? "")}
           />
         ))}
       </div>
       {step.aside ? <p className="aside">{step.aside}</p> : null}
-      <p className="whisper">바로 답이 오지 않으면 비워 두고 다음으로 가도 됩니다.</p>
+      <p className="whisper">{catalog.ui.skipHint}</p>
     </article>
   );
-}
-
-export function interruptPrompt(id: string, answers: Record<string, string>): string {
-  const def = INTERRUPT_DEFS.find((item) => item.id === id);
-  if (!def) return "";
-  return resolvePrompt(def.template, answers);
 }

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { INTERRUPT_DEFS, STEPS, resolvePrompt } from "../src/content";
+import { materialize, resolvePrompt } from "../src/content";
+import { CATALOGS } from "../src/i18n/context";
+import { detectLocale, LANG_KEY, readLocale } from "../src/i18n/detect";
+import { ko } from "../src/i18n/ko";
 import {
   applySeeds,
   buildIcs,
@@ -10,7 +13,11 @@ import {
   parseSnapshot,
   planMarkdown,
   progressValue,
+  saveState,
 } from "../src/logic";
+import { STORAGE_KEY } from "../src/types";
+
+const { steps: STEPS, interrupts: INTERRUPT_DEFS } = materialize(ko);
 
 describe("protocol shape", () => {
   it("keeps the article question numbers, including the missing 12", () => {
@@ -31,7 +38,7 @@ describe("protocol shape", () => {
 
 describe("interrupts", () => {
   it("fills the identity the morning named", () => {
-    const prompt = resolvePrompt(INTERRUPT_DEFS[6].template, { q9_identity: "나는 착한 아들이다." });
+    const prompt = resolvePrompt(INTERRUPT_DEFS[6].template, { q9_identity: "나는 착한 아들이다." }, ko);
     expect(prompt).toContain("「나는 착한 아들이다.」");
   });
 
@@ -85,8 +92,8 @@ describe("memory", () => {
     expect(restored.answers.q1).toBe("오후가 두렵다");
     expect(restored.interrupts[0].time).toBe("");
     expect(restored.stepId).toBe("q5");
-    expect(() => parseSnapshot("{")).toThrow(/JSON/);
-    expect(() => parseSnapshot("{}")).toThrow(/백업/);
+    expect(() => parseSnapshot("{")).toThrow(/not-json/);
+    expect(() => parseSnapshot("{}")).toThrow(/not-backup/);
   });
 
   it("writes the six game parts", () => {
@@ -96,7 +103,7 @@ describe("memory", () => {
     state.answers.syn_year = "작품을 하나 끝냈다";
     state.answers.syn_d1 = "한 시간 만들기";
     state.answers.syn_rules = "잠을 깎지 않는다";
-    const md = planMarkdown(state);
+    const md = planMarkdown(state, ko);
     expect(md).toContain("승리 조건");
     expect(md).toContain("아침이 가벼운 삶");
     expect(md).toContain("판돈");
@@ -109,5 +116,63 @@ describe("memory", () => {
   it("moves the progress bar from the intro to the plan", () => {
     expect(progressValue("intro")).toBe(0);
     expect(progressValue("plan")).toBe(1);
+  });
+});
+
+describe("language", () => {
+  it("follows the browser list, with Chinese variants sharing one catalog", () => {
+    expect(detectLocale(["ko-KR", "en"])).toBe("ko");
+    expect(detectLocale(["ja"])).toBe("ja");
+    expect(detectLocale(["ja-JP", "en"])).toBe("ja");
+    expect(detectLocale(["zh"])).toBe("zh");
+    expect(detectLocale(["zh-CN"])).toBe("zh");
+    expect(detectLocale(["zh-TW", "en"])).toBe("zh");
+    expect(detectLocale(["zh-HK"])).toBe("zh");
+    expect(detectLocale(["zh-Hans"])).toBe("zh");
+    expect(detectLocale(["zh-Hant"])).toBe("zh");
+    expect(detectLocale(["en-US"])).toBe("en");
+    expect(detectLocale(["fr", "de"])).toBe("en");
+    expect(detectLocale(["fr", "ko"])).toBe("ko");
+    expect(detectLocale([])).toBe("en");
+    expect(detectLocale(undefined)).toBe("en");
+  });
+
+  it("remembers an explicit choice without touching saved answers", () => {
+    const memory = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        memory.set(key, value);
+      },
+    };
+    const state = createState();
+    state.answers.q1 = "keep me";
+    saveState(state, storage);
+    storage.setItem(LANG_KEY, "ja");
+    expect(readLocale(storage, ["en-US"])).toBe("ja");
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? "{}").answers.q1).toBe("keep me");
+    expect(detectLocale(["en"])).toBe("en");
+  });
+
+  it("translates the same questions in every language", () => {
+    for (const catalog of Object.values(CATALOGS)) {
+      const { steps, interrupts } = materialize(catalog);
+      const numbers = steps.flatMap((step) => (step.kind === "form" && step.articleNo ? [step.articleNo] : []));
+      expect(numbers).toEqual([
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11",
+        "13", "14", "15", "16", "17", "18", "19", "20", "21", "22",
+      ]);
+      expect(interrupts).toHaveLength(9);
+      expect(steps.find((step) => step.id === "q1")?.kind).toBe("form");
+      const q1 = steps.find((step) => step.id === "q1");
+      if (q1?.kind === "form") expect(q1.title.trim().length).toBeGreaterThan(8);
+      expect(catalog.sheet.game.trim().length).toBeGreaterThan(2);
+    }
+    const english = materialize(CATALOGS.en).steps.find((step) => step.id === "q5");
+    if (english?.kind === "form") expect(english.title).toContain("average Tuesday");
+    const japanese = materialize(CATALOGS.ja).interrupts.find((item) => item.id === "c1100");
+    expect(japanese?.template).toContain("避け");
+    const chinese = materialize(CATALOGS.zh).steps.find((step) => step.id === "q1");
+    if (chinese?.kind === "form") expect(chinese.title).toContain("不满");
   });
 });

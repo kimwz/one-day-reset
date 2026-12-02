@@ -1,6 +1,6 @@
 # 하루 프로토콜
 
-Dan Koe의 [How to fix your entire life in 1 day](https://letters.thedankoe.com/p/how-to-fix-your-entire-life-in-1)를 하루 동안 따라가도록 돕는 한국어 안내입니다. 계정과 서버는 없습니다. 답은 브라우저에만 저장됩니다.
+Dan Koe의 [How to fix your entire life in 1 day](https://letters.thedankoe.com/p/how-to-fix-your-entire-life-in-1)를 하루 동안 따라가는 안내입니다. 한국어, English, 日本語, 简体中文를 같은 화면에서 바꿀 수 있습니다. 처음 언어는 브라우저 언어를 따릅니다. 직접 고르면 그 선택이 이 기기에 남습니다. 계정과 서버는 없습니다. 답은 브라우저에만 저장되고, 언어를 바꿔도 지워지지 않습니다.
 
 누군가 화면을 열고 순서대로 지나면, 아침의 심리 발굴과 낮의 인터럽트, 저녁의 종합을 마치고 한 장의 인생 계획을 들고 나가게 되어 있습니다.
 
