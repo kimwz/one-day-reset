@@ -16,7 +16,7 @@ Dan Koe의 [How to fix your entire life in 1 day](https://letters.thedankoe.com/
 
 답은 입력할 때마다 이 기기의 `localStorage`에 저장됩니다. 탭을 닫았다가 돌아와도 같은 질문에서 이어집니다. 기록 메뉴에서 JSON으로 내보내거나 불러올 수 있고, 처음부터 다시 지울 수 있습니다.
 
-공개 주소는 <https://one-day-reset.factya.app/> 입니다. 링크를 공유하면 카카오톡, X, Slack 등이 `public/og.png`(1200×630)를 미리보기로 씁니다. 스크래퍼는 자바스크립트를 실행하지 않으므로 정적 메타의 기본 언어는 한국어입니다. 같은 크기의 영어·일본어·중국어 이미지는 `public/og-en.png`, `public/og-ja.png`, `public/og-zh.png`에 있습니다.
+공개 주소는 <https://one-day-reset.factya.app/> 입니다. 링크 미리보기는 Dan Koe 원문 표지를 바탕으로 한 `public/og.png`(1200×630)입니다. 스크래퍼는 자바스크립트를 실행하지 않으므로 공유 제목과 설명은 영어입니다. 화면 안에서는 브라우저 언어와 언어 선택이 그대로 동작하고, 탭 제목은 그 언어로 바뀝니다. 이미지는 `scripts/render-og.mjs`로 다시 만들 수 있고, 원본 그림은 `public/og-source.jpg`에 있습니다.
 
 ## 로컬에서 실행
 
